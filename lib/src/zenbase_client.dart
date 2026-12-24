@@ -5,6 +5,7 @@ import 'modules/database_module.dart';
 import 'modules/functions_module.dart';
 import 'modules/push_module.dart';
 import 'modules/realtime_module.dart';
+import 'modules/sms_module.dart';
 import 'modules/storage_module.dart';
 
 /// Main Pure Dart client for the Zenbase Backend-as-a-Service (BaaS) platform.
@@ -32,10 +33,14 @@ class Zenbase {
   /// Sovereign Push Notifications module (FCM-like tokens, topics, Store & Forward).
   late final PushModule push;
 
+  /// Transactional SMS Push & bulk marketing campaigns module (secret key + approved Sender ID required).
+  late final SmsModule sms;
+
   /// Initializes a new [Zenbase] client from [config].
   Zenbase(ZenbaseConfig config) : _http = ZenbaseHttpClient(config) {
     realtime = RealtimeModule(_http);
     push = PushModule(_http, realtime);
+    sms = SmsModule(_http);
     database = DatabaseModule(_http, realtime);
     auth = AuthModule(_http, tokenStorage: config.tokenStorage);
     storage = StorageModule(_http);

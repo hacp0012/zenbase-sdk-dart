@@ -6,10 +6,16 @@ class ZenbaseUser {
   /// Optional display name.
   final String? name;
 
-  /// User email address.
-  final String email;
+  /// User email address (may be `null` for phone-only SMS OTP accounts).
+  final String? email;
 
-  /// Authentication method (`'password'` or `'otp'`).
+  /// Normalized E.164 phone number (e.g. `+243823783066`), when set.
+  final String? phone;
+
+  /// ISO-8601 timestamp of the first successful SMS OTP verification.
+  final String? phoneVerifiedAt;
+
+  /// Authentication method (`'password'`, `'otp'`, or `'otp_sms'`).
   final String authMethod;
 
   /// Whether the user account has been blocked by the app owner.
@@ -25,7 +31,9 @@ class ZenbaseUser {
   const ZenbaseUser({
     required this.id,
     this.name,
-    required this.email,
+    this.email,
+    this.phone,
+    this.phoneVerifiedAt,
     required this.authMethod,
     required this.isBlocked,
     this.createdAt,
@@ -37,7 +45,9 @@ class ZenbaseUser {
     return ZenbaseUser(
       id: (json['id'] ?? '').toString(),
       name: json['name'] as String?,
-      email: (json['email'] ?? '').toString(),
+      email: json['email'] as String?,
+      phone: json['phone'] as String?,
+      phoneVerifiedAt: json['phone_verified_at'] as String?,
       authMethod: (json['auth_method'] ?? 'password').toString(),
       isBlocked: json['is_blocked'] == true || json['is_blocked'] == 1,
       createdAt: json['created_at'] as String?,
@@ -50,6 +60,8 @@ class ZenbaseUser {
         'id': id,
         'name': name,
         'email': email,
+        if (phone != null) 'phone': phone,
+        if (phoneVerifiedAt != null) 'phone_verified_at': phoneVerifiedAt,
         'auth_method': authMethod,
         'is_blocked': isBlocked,
         if (createdAt != null) 'created_at': createdAt,
@@ -147,6 +159,56 @@ class ZenbaseOtpDispatchResult {
   });
 
   /// Whether the OTP email was dispatched without error.
+  bool get isSuccess => error == null;
+}
+
+/// Result returned by `sendSmsOtp`.
+class ZenbaseSmsOtpDispatchResult {
+  /// Normalized E.164 target phone number.
+  final String? phone;
+
+  /// ISO-8601 expiration timestamp of the OTP code.
+  final String? expiresAt;
+
+  /// Length of the generated numeric OTP code.
+  final int? codeLength;
+
+  /// Minimum wait time in seconds before requesting a new code.
+  final int? resendAfterSeconds;
+
+  /// Effective Sender ID used for delivery.
+  final String? senderId;
+
+  /// SMS encoding (`GSM-7` or `UCS-2`).
+  final String? encoding;
+
+  /// Number of billed SMS segments.
+  final int? segments;
+
+  /// Credits charged from the app owner's balance.
+  final int? creditsCharged;
+
+  /// Error message on failure, or `null` on success.
+  final String? error;
+
+  /// Optional HTTP status code.
+  final int? statusCode;
+
+  /// Creates a [ZenbaseSmsOtpDispatchResult].
+  const ZenbaseSmsOtpDispatchResult({
+    this.phone,
+    this.expiresAt,
+    this.codeLength,
+    this.resendAfterSeconds,
+    this.senderId,
+    this.encoding,
+    this.segments,
+    this.creditsCharged,
+    this.error,
+    this.statusCode,
+  });
+
+  /// Whether the SMS OTP was dispatched without error.
   bool get isSuccess => error == null;
 }
 

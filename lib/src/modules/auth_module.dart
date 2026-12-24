@@ -120,6 +120,60 @@ class AuthModule {
     return _handleAuthResponse(response, ZenbaseAuthEvent.signedIn);
   }
 
+  /// Generates and dispatches an SMS OTP code to [phone].
+  Future<ZenbaseSmsOtpDispatchResult> sendSmsOtp(
+    String phone, {
+    String? name,
+  }) async {
+    final response = await _http.request<Map<String, dynamic>>(
+      'POST',
+      '/auth/sms/send',
+      body: {
+        'phone': phone,
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+      parser: (raw) => Map<String, dynamic>.from(raw as Map),
+    );
+
+    if (response.hasError) {
+      return ZenbaseSmsOtpDispatchResult(
+        error: response.error,
+        statusCode: response.statusCode,
+      );
+    }
+
+    final data = response.data ?? const <String, dynamic>{};
+    return ZenbaseSmsOtpDispatchResult(
+      phone: data['phone'] as String?,
+      expiresAt: data['expires_at'] as String?,
+      codeLength: (data['code_length'] as num?)?.toInt(),
+      resendAfterSeconds: (data['resend_after_seconds'] as num?)?.toInt(),
+      senderId: data['sender_id'] as String?,
+      encoding: data['encoding'] as String?,
+      segments: (data['segments'] as num?)?.toInt(),
+      creditsCharged: (data['credits_charged'] as num?)?.toInt(),
+      statusCode: response.statusCode,
+    );
+  }
+
+  /// Verifies an SMS OTP [code] for [phone] and opens an authenticated session.
+  Future<ZenbaseAuthSession> verifySmsOtp({
+    required String phone,
+    required String code,
+  }) async {
+    final response = await _http.request<Map<String, dynamic>>(
+      'POST',
+      '/auth/sms/verify',
+      body: {
+        'phone': phone,
+        'code': code,
+      },
+      parser: (raw) => Map<String, dynamic>.from(raw as Map),
+    );
+
+    return _handleAuthResponse(response, ZenbaseAuthEvent.signedIn);
+  }
+
   /// Fetches the currently authenticated user profile from `/api/v1/auth/user`.
   Future<ZenbaseResponse<ZenbaseUser>> getUser() async {
     final response = await _http.request<ZenbaseUser>(
