@@ -15,6 +15,8 @@ class CollectionQueryBuilder {
   ZenbaseSortDirection _sortDirection = ZenbaseSortDirection.asc;
   int? _limitValue;
   int? _offsetValue;
+  final List<String> _expandFields = [];
+  final List<String> _groupByFields = [];
 
   /// Creates a [CollectionQueryBuilder] targeting [_collectionName].
   CollectionQueryBuilder(this._http, this._collectionName, [this._realtime]);
@@ -75,6 +77,141 @@ class CollectionQueryBuilder {
     return this;
   }
 
+  /// Requests relational hydration (`expand`) for one or more `reference` fields
+  /// (supports up to 2 levels, e.g. `['customer_id', 'customer_id.company_id']`).
+  CollectionQueryBuilder expand(List<String> relations) {
+    for (final raw in relations) {
+      for (final part in raw.split(',')) {
+        final clean = part.trim();
+        if (clean.isNotEmpty && !_expandFields.contains(clean)) {
+          _expandFields.add(clean);
+        }
+      }
+    }
+    return this;
+  }
+
+  /// Groups aggregation results by one or more JSON fields (max 3).
+  CollectionQueryBuilder groupBy(List<String> fields) {
+    for (final raw in fields) {
+      for (final part in raw.split(',')) {
+        final clean = part.trim();
+        if (clean.isNotEmpty && !_groupByFields.contains(clean)) {
+          _groupByFields.add(clean);
+        }
+      }
+    }
+    return this;
+  }
+
+  /// Executes SQLite JSON1 aggregations (`count`, `sum`, `avg`, `min`, `max`)
+  /// with current filters and optional [groupBy].
+  Future<ZenbaseResponse<ZenbaseAggregateResult>> aggregate(
+    Map<String, dynamic> metrics,
+  ) {
+    return _http.request<ZenbaseAggregateResult>(
+      'POST',
+      '/collections/$_encodedCollection/aggregate',
+      body: {
+        'metrics': metrics,
+        if (_filters.isNotEmpty)
+          'where': _filters.map((f) => f.toJson()).toList(),
+        if (_groupByFields.isNotEmpty) 'groupBy': _groupByFields,
+        if (_sortField != null && _sortField!.isNotEmpty) 'orderBy': _sortField,
+        'direction': _sortDirection.value,
+        if (_limitValue != null) 'limit': _limitValue,
+      },
+      parser: (raw) => ZenbaseAggregateResult.fromJson(
+        Map<String, dynamic>.from(raw as Map),
+      ),
+    );
+  }
+
+  /// Shortcut to compute `SUM(field)` across matching documents.
+  Future<ZenbaseResponse<double>> sum(String field) async {
+    final res = await aggregate({'value': 'sum:$field'});
+    if (res.hasError) {
+      return ZenbaseResponse<double>.failure(
+        res.error!,
+        meta: res.meta,
+        statusCode: res.statusCode,
+      );
+    }
+    final raw = res.data?.result?['value'];
+    return ZenbaseResponse<double>.success(
+      raw is num ? raw.toDouble() : 0.0,
+      meta: res.meta,
+      statusCode: res.statusCode,
+    );
+  }
+
+  /// Shortcut to compute `AVG(field)` across matching documents.
+  Future<ZenbaseResponse<double?>> avg(String field) async {
+    final res = await aggregate({'value': 'avg:$field'});
+    if (res.hasError) {
+      return ZenbaseResponse<double?>.failure(
+        res.error!,
+        meta: res.meta,
+        statusCode: res.statusCode,
+      );
+    }
+    final raw = res.data?.result?['value'];
+    return ZenbaseResponse<double?>(
+      data: raw is num ? raw.toDouble() : null,
+      meta: res.meta,
+      statusCode: res.statusCode,
+    );
+  }
+
+  /// Shortcut to compute `MIN(field)` across matching documents.
+  Future<ZenbaseResponse<dynamic>> min(String field) async {
+    final res = await aggregate({'value': 'min:$field'});
+    if (res.hasError) {
+      return ZenbaseResponse<dynamic>.failure(
+        res.error!,
+        meta: res.meta,
+        statusCode: res.statusCode,
+      );
+    }
+    return ZenbaseResponse<dynamic>(
+      data: res.data?.result?['value'],
+      meta: res.meta,
+      statusCode: res.statusCode,
+    );
+  }
+
+  /// Shortcut to compute `MAX(field)` across matching documents.
+  Future<ZenbaseResponse<dynamic>> max(String field) async {
+    final res = await aggregate({'value': 'max:$field'});
+    if (res.hasError) {
+      return ZenbaseResponse<dynamic>.failure(
+        res.error!,
+        meta: res.meta,
+        statusCode: res.statusCode,
+      );
+    }
+    return ZenbaseResponse<dynamic>(
+      data: res.data?.result?['value'],
+      meta: res.meta,
+      statusCode: res.statusCode,
+    );
+  }
+
+  String? _formatExpandParam([List<String>? extra]) {
+    final merged = <String>[..._expandFields];
+    if (extra != null) {
+      for (final raw in extra) {
+        for (final part in raw.split(',')) {
+          final clean = part.trim();
+          if (clean.isNotEmpty && !merged.contains(clean)) {
+            merged.add(clean);
+          }
+        }
+      }
+    }
+    return merged.isNotEmpty ? merged.join(',') : null;
+  }
+
   /// Executes the query and returns matching [ZenbaseDocument] items.
   Future<ZenbaseResponse<List<ZenbaseDocument>>> get() async {
     final query = <String, dynamic>{};
@@ -91,6 +228,10 @@ class CollectionQueryBuilder {
     }
     if (_offsetValue != null) {
       query['offset'] = _offsetValue;
+    }
+    final expandParam = _formatExpandParam();
+    if (expandParam != null) {
+      query['expand'] = expandParam;
     }
 
     return _http.request<List<ZenbaseDocument>>(
@@ -179,14 +320,16 @@ class CollectionQueryBuilder {
     );
   }
 
-  /// Paginates documents on the server with optional full-text [search] and sorting.
+  /// Paginates documents on the server with optional full-text [search], sorting, and relational [expand].
   Future<ZenbaseResponse<ZenbasePaginatedResult>> paginate({
     int page = 1,
     int perPage = 25,
     String? search,
     String? orderBy,
     ZenbaseSortDirection? direction,
+    List<String>? expand,
   }) async {
+    final expandParam = _formatExpandParam(expand);
     final query = <String, dynamic>{
       'page': page,
       'per_page': perPage,
@@ -194,6 +337,7 @@ class CollectionQueryBuilder {
       if (orderBy != null || _sortField != null)
         'orderBy': orderBy ?? _sortField,
       'direction': (direction ?? _sortDirection).value,
+      if (expandParam != null) 'expand': expandParam,
     };
 
     return _http.request<ZenbasePaginatedResult>(
@@ -205,11 +349,16 @@ class CollectionQueryBuilder {
     );
   }
 
-  /// Retrieves a single document by its UUID or custom [id].
-  Future<ZenbaseResponse<ZenbaseDocument>> find(String id) async {
+  /// Retrieves a single document by its UUID or custom [id], optionally hydrating [expand] relations.
+  Future<ZenbaseResponse<ZenbaseDocument>> find(
+    String id, {
+    List<String>? expand,
+  }) async {
+    final expandParam = _formatExpandParam(expand);
     return _http.request<ZenbaseDocument>(
       'GET',
       '/collections/$_encodedCollection/records/${Uri.encodeComponent(id)}',
+      query: expandParam != null ? {'expand': expandParam} : null,
       parser: _parseDocument,
     );
   }
@@ -460,4 +609,27 @@ class DatabaseModule {
       parser: (raw) => raw is Map && raw['deleted'] == true,
     );
   }
+
+  /// Executes multiple `create`, `update`, `upsert`, or `delete` operations
+  /// atomically inside a single SQLite transaction.
+  Future<ZenbaseResponse<ZenbaseBatchResult>> batch(
+    List<ZenbaseBatchOperation> operations,
+  ) {
+    return _http.request<ZenbaseBatchResult>(
+      'POST',
+      '/database/batch',
+      body: {
+        'operations': operations.map((op) => op.toJson()).toList(),
+      },
+      parser: (raw) => ZenbaseBatchResult.fromJson(
+        Map<String, dynamic>.from(raw as Map),
+      ),
+    );
+  }
+
+  /// Explicit alias of [batch] for multi-collection atomic transactions.
+  Future<ZenbaseResponse<ZenbaseBatchResult>> transaction(
+    List<ZenbaseBatchOperation> operations,
+  ) =>
+      batch(operations);
 }

@@ -15,7 +15,7 @@ Conçu en **100 % Pure Dart** (uniquement basé sur les packages officiels `http
 
 ```yaml
 dependencies:
-  zenbase_sdk: ^0.1.0
+  zenbase_sdk: ^0.5.1
 ```
 
 Ou en dépendance locale depuis le monorepo :
@@ -81,16 +81,17 @@ for (final doc in result.data ?? []) {
 
 ## Architecture du SDK
 
-Le client `Zenbase` regroupe les 6 piliers de votre backend au sein d'une interface idiomatique Pure Dart :
+Le client `Zenbase` regroupe les **7 piliers** de votre backend au sein d'une interface idiomatique Pure Dart :
 
 | Module | Accès SDK | Rôle principal |
 | :--- | :--- | :--- |
-| **Database NoSQL & BLOB** | `zb.collection(name)` / `zb.database` / `ZenbaseBlob` | Collections JSON1, filtres avancés (`where`, `whereEquals`, `whereIn`, `whereContains`), pagination serveur (`paginate`, `count`, `first`, `exists`, `upsert`, `replace`), schémas de validation optionnels et encodage binaire `ZenbaseBlob`. |
-| **Authentication** | `zb.auth` | Inscription/connexion Email & Mot de passe, OTP à 6 chiffres, récupération de mot de passe oublié (`forgotPassword`, `verifyPasswordReset`, `resetPassword`), changement de mot de passe, `Stream<ZenbaseAuthStateChange>` natif (`onAuthStateChange`) et persistance de session injectable (`ZenbaseTokenStorage`). |
-| **Cloud Storage** | `zb.storage` | Téléversement `Uint8List` / texte (`uploadBytes`, `uploadText`), URLs publiques & téléchargement (`getPublicUrl`, `getDownloadUrl`), téléchargement binaire (`download`), suppression par lot (`deleteMany`) et suivi du quota (`getUsage`). |
+| **Database NoSQL, Relations & Transactions** | `zb.collection(name)` / `zb.database` / `ZenbaseBlob` | Collections JSON1, schémas typés avec relations **`reference`** (dont `_users`) et **index SQLite (`indexed: true`)**, hydratation relationnelle **`.expand()`** (profondeur 2, RLS), agrégations serveur **`.groupBy().aggregate()`** (`count`, `sum`, `avg`, `min`, `max`), transactions atomiques multi-collections **`batch()` / `transaction()`**, filtres, pagination et `ZenbaseBlob`. |
+| **Authentication** | `zb.auth` | Inscription/connexion Email & Mot de passe, **Email OTP** 6 chiffres, **SMS OTP** (E.164), récupération de mot de passe oublié (`forgotPassword`, `verifyPasswordReset`, `resetPassword`), changement de mot de passe, `Stream<ZenbaseAuthStateChange>` (`onAuthStateChange`) et persistance injectable (`ZenbaseTokenStorage`). |
+| **Cloud Storage & Images** | `zb.storage` | Téléversement `Uint8List` / texte (`uploadBytes` avec optimisation d'images, `uploadText`), transformations à la volée (`getImageUrl`, `downloadImage` avec `ZenbaseImageOptions`), URLs publiques/téléchargement, suppression par lot (`deleteMany`) et suivi du quota (`getUsage`). |
 | **Serverless Functions** | `zb.functions` | Découverte (`list` avec `runtime` `'js'`/`'php'`) et invocation typée (`invoke<T>`) de vos Web Functions JavaScript (Node.js) et PHP serverless avec en-têtes personnalisés et métriques `duration_ms`. |
 | **Realtime (WebSocket & SSE)** | `zb.realtime` / `zb.collection(name).subscribe(...)` | Flux temps réel `Stream<ZenbaseRealtimeDbEvent>` sur vos collections (WebSocket multiplexé ou SSE), salons **Presence** (`track`, `untrack`, `presenceStream`) et **Broadcast** (`send`, `broadcastStream`, `broadcast`) avec reconnexion automatique. |
 | **Notifications Push** | `zb.push` | Service push 100 % souverain et autonome : token appareil `zb_push_...` (`getToken`), topics (`subscribeToTopic`, `unsubscribeFromTopic`), flux live & Store & Forward hors-ligne (`startListening`, `onMessage`, `getPendingMessages`, `ack`), endpoint UnifiedPush et envoi serveur via `pushKey`. |
+| **SMS Push & Campagnes** | `zb.sms` | Envoi de SMS transactionnels et marketing, campagnes en masse asynchrones (`createCampaign`, `listCampaigns`, `cancelCampaign`) et liste STOP/opt-out côté Dart serveur (`zb_sec_...`). |
 
 ---
 

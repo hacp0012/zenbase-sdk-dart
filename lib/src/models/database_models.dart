@@ -57,7 +57,8 @@ enum ZenbaseFieldType {
   boolean('boolean'),
   object('object'),
   array('array'),
-  blob('blob');
+  blob('blob'),
+  reference('reference');
 
   /// Wire type name expected by the Zenbase database engine.
   final String value;
@@ -113,6 +114,14 @@ class ZenbaseSchemaField {
   /// Whether the field must be present and non-null.
   final bool required;
 
+  /// Whether a SQLite partial expression index is maintained for this field
+  /// (`string`, `number`, `boolean`, `reference`).
+  final bool indexed;
+
+  /// Required target collection name when [type] is [ZenbaseFieldType.reference]
+  /// (or `'_users'` for `auth_users`).
+  final String? targetCollection;
+
   /// Optional default value applied when omitted during creation.
   final Object? defaultValue;
 
@@ -124,6 +133,8 @@ class ZenbaseSchemaField {
     required this.name,
     required this.type,
     this.required = false,
+    this.indexed = false,
+    this.targetCollection,
     this.defaultValue,
     this.description,
   });
@@ -134,6 +145,8 @@ class ZenbaseSchemaField {
       name: (json['name'] ?? '').toString(),
       type: ZenbaseFieldType.fromString((json['type'] ?? 'string').toString()),
       required: json['required'] == true,
+      indexed: json['indexed'] == true,
+      targetCollection: json['target_collection'] as String?,
       defaultValue: json.containsKey('default') ? json['default'] : null,
       description: json['description'] as String?,
     );
@@ -144,6 +157,9 @@ class ZenbaseSchemaField {
         'name': name,
         'type': type.value,
         'required': required,
+        if (indexed) 'indexed': true,
+        if (targetCollection != null && targetCollection!.isNotEmpty)
+          'target_collection': targetCollection,
         if (defaultValue != null) 'default': defaultValue,
         if (description != null) 'description': description,
       };
@@ -242,6 +258,9 @@ class ZenbaseDocument {
   /// Document JSON payload (excluding system metadata columns).
   final Map<String, dynamic> data;
 
+  /// Hydrated relational records returned when `expand` is requested.
+  final Map<String, dynamic>? expand;
+
   /// ISO-8601 creation timestamp.
   final String? createdAt;
 
@@ -253,12 +272,22 @@ class ZenbaseDocument {
     required this.id,
     required this.collection,
     required this.data,
+    this.expand,
     this.createdAt,
     this.updatedAt,
   });
 
   /// Convenience operator to read a top-level field from [data] (e.g. `doc['title']`).
   dynamic operator [](String key) => data[key];
+
+  /// Returns an expanded related document as a [ZenbaseDocument] when present, or `null`.
+  ZenbaseDocument? expandedRecord(String field) {
+    final value = expand?[field];
+    if (value is Map) {
+      return ZenbaseDocument.fromJson(Map<String, dynamic>.from(value));
+    }
+    return null;
+  }
 
   /// Parses a [ZenbaseDocument] from a Zenbase API JSON record.
   factory ZenbaseDocument.fromJson(Map<String, dynamic> json) {
@@ -269,14 +298,20 @@ class ZenbaseDocument {
       payload = Map<String, dynamic>.from(json)
         ..remove('id')
         ..remove('collection')
+        ..remove('expand')
         ..remove('created_at')
         ..remove('updated_at');
     }
+
+    final rawExpand = json['expand'];
+    final Map<String, dynamic>? parsedExpand =
+        rawExpand is Map ? Map<String, dynamic>.from(rawExpand) : null;
 
     return ZenbaseDocument(
       id: (json['id'] ?? '').toString(),
       collection: (json['collection'] ?? '').toString(),
       data: payload,
+      expand: parsedExpand,
       createdAt: json['created_at'] as String?,
       updatedAt: json['updated_at'] as String?,
     );
@@ -288,6 +323,7 @@ class ZenbaseDocument {
         'collection': collection,
         ...data,
         'data': data,
+        if (expand != null) 'expand': expand,
         if (createdAt != null) 'created_at': createdAt,
         if (updatedAt != null) 'updated_at': updatedAt,
       };
@@ -500,5 +536,255 @@ class ZenbaseBlob {
       return ZenbaseBlobValue.fromJson(Map<String, dynamic>.from(blob));
     }
     throw ArgumentError('Valeur BLOB Zenbase invalide.');
+  }
+}
+
+/// One grouped entry returned by `CollectionQueryBuilder.aggregate()` when `groupBy` is used.
+class ZenbaseAggregateGroup {
+  /// Grouping key values (e.g. `{'status': 'paid'}`).
+  final Map<String, dynamic> group;
+
+  /// Computed aggregate metric values for this group.
+  final Map<String, dynamic> metrics;
+
+  /// Creates a [ZenbaseAggregateGroup].
+  const ZenbaseAggregateGroup({
+    required this.group,
+    required this.metrics,
+  });
+
+  /// Parses a [ZenbaseAggregateGroup] from JSON.
+  factory ZenbaseAggregateGroup.fromJson(Map<String, dynamic> json) {
+    return ZenbaseAggregateGroup(
+      group: json['group'] is Map
+          ? Map<String, dynamic>.from(json['group'] as Map)
+          : const {},
+      metrics: json['metrics'] is Map
+          ? Map<String, dynamic>.from(json['metrics'] as Map)
+          : const {},
+    );
+  }
+}
+
+/// Result payload returned by `CollectionQueryBuilder.aggregate()`.
+class ZenbaseAggregateResult {
+  /// Target collection name.
+  final String collection;
+
+  /// Whether the aggregation was grouped by one or more fields.
+  final bool grouped;
+
+  /// Flat metric values when [grouped] is `false`.
+  final Map<String, dynamic>? result;
+
+  /// Grouped metric buckets when [grouped] is `true`.
+  final List<ZenbaseAggregateGroup> groups;
+
+  /// Creates a [ZenbaseAggregateResult].
+  const ZenbaseAggregateResult({
+    required this.collection,
+    required this.grouped,
+    this.result,
+    this.groups = const [],
+  });
+
+  /// Parses a [ZenbaseAggregateResult] from JSON.
+  factory ZenbaseAggregateResult.fromJson(Map<String, dynamic> json) {
+    final rawGroups = json['groups'];
+    final parsedGroups = <ZenbaseAggregateGroup>[];
+
+    if (rawGroups is List) {
+      for (final item in rawGroups) {
+        if (item is Map) {
+          parsedGroups.add(
+            ZenbaseAggregateGroup.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+
+    return ZenbaseAggregateResult(
+      collection: (json['collection'] ?? '').toString(),
+      grouped: json['grouped'] == true,
+      result: json['result'] is Map
+          ? Map<String, dynamic>.from(json['result'] as Map)
+          : null,
+      groups: parsedGroups,
+    );
+  }
+}
+
+/// A single atomic write operation executed inside `DatabaseModule.batch()`.
+class ZenbaseBatchOperation {
+  /// Operation type (`create`, `update`, `upsert`, `delete`).
+  final String op;
+
+  /// Target collection name.
+  final String collection;
+
+  /// Document ID (required for `update`, `upsert`, `delete`; optional for `create`).
+  final String? id;
+
+  /// Document JSON payload (for `create`, `update`, `upsert`).
+  final Map<String, dynamic>? data;
+
+  /// When `true` on `update`/`upsert`, replaces the entire document payload.
+  final bool replace;
+
+  /// Creates a [ZenbaseBatchOperation].
+  const ZenbaseBatchOperation({
+    required this.op,
+    required this.collection,
+    this.id,
+    this.data,
+    this.replace = false,
+  });
+
+  /// Creates a `create` batch operation.
+  factory ZenbaseBatchOperation.create(
+    String collection,
+    Map<String, dynamic> data, {
+    String? id,
+  }) =>
+      ZenbaseBatchOperation(
+        op: 'create',
+        collection: collection,
+        id: id,
+        data: data,
+      );
+
+  /// Creates an `update` batch operation.
+  factory ZenbaseBatchOperation.update(
+    String collection,
+    String id,
+    Map<String, dynamic> data, {
+    bool replace = false,
+  }) =>
+      ZenbaseBatchOperation(
+        op: 'update',
+        collection: collection,
+        id: id,
+        data: data,
+        replace: replace,
+      );
+
+  /// Creates an `upsert` batch operation.
+  factory ZenbaseBatchOperation.upsert(
+    String collection,
+    String id,
+    Map<String, dynamic> data, {
+    bool replace = false,
+  }) =>
+      ZenbaseBatchOperation(
+        op: 'upsert',
+        collection: collection,
+        id: id,
+        data: data,
+        replace: replace,
+      );
+
+  /// Creates a `delete` batch operation.
+  factory ZenbaseBatchOperation.delete(String collection, String id) =>
+      ZenbaseBatchOperation(
+        op: 'delete',
+        collection: collection,
+        id: id,
+      );
+
+  /// Serializes this batch operation to JSON.
+  Map<String, dynamic> toJson() => {
+        'op': op,
+        'collection': collection,
+        if (id != null && id!.isNotEmpty) 'id': id,
+        if (data != null) 'data': data,
+        if (replace) 'replace': true,
+      };
+}
+
+/// Per-operation outcome returned inside [ZenbaseBatchResult].
+class ZenbaseBatchItemResult {
+  /// 0-based index of the operation in the batch request.
+  final int index;
+
+  /// Executed operation type (`create`, `update`, `upsert`, `delete`).
+  final String op;
+
+  /// Target collection name.
+  final String collection;
+
+  /// Affected document ID.
+  final String id;
+
+  /// Created/updated [ZenbaseDocument], or `null` for `delete`.
+  final ZenbaseDocument? record;
+
+  /// Whether the operation deleted the document.
+  final bool deleted;
+
+  /// Creates a [ZenbaseBatchItemResult].
+  const ZenbaseBatchItemResult({
+    required this.index,
+    required this.op,
+    required this.collection,
+    required this.id,
+    this.record,
+    this.deleted = false,
+  });
+
+  /// Parses a [ZenbaseBatchItemResult] from JSON.
+  factory ZenbaseBatchItemResult.fromJson(Map<String, dynamic> json) {
+    return ZenbaseBatchItemResult(
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      op: (json['op'] ?? '').toString(),
+      collection: (json['collection'] ?? '').toString(),
+      id: (json['id'] ?? '').toString(),
+      record: json['record'] is Map
+          ? ZenbaseDocument.fromJson(
+              Map<String, dynamic>.from(json['record'] as Map),
+            )
+          : null,
+      deleted: json['deleted'] == true,
+    );
+  }
+}
+
+/// Outcome returned by `DatabaseModule.batch()` / `DatabaseModule.transaction()`.
+class ZenbaseBatchResult {
+  /// Whether the SQLite transaction committed successfully.
+  final bool committed;
+
+  /// Total number of executed operations.
+  final int count;
+
+  /// Ordered list of per-operation results.
+  final List<ZenbaseBatchItemResult> results;
+
+  /// Creates a [ZenbaseBatchResult].
+  const ZenbaseBatchResult({
+    required this.committed,
+    required this.count,
+    required this.results,
+  });
+
+  /// Parses a [ZenbaseBatchResult] from JSON.
+  factory ZenbaseBatchResult.fromJson(Map<String, dynamic> json) {
+    final rawResults = json['results'];
+    final parsed = <ZenbaseBatchItemResult>[];
+
+    if (rawResults is List) {
+      for (final item in rawResults) {
+        if (item is Map) {
+          parsed.add(
+            ZenbaseBatchItemResult.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+
+    return ZenbaseBatchResult(
+      committed: json['committed'] == true,
+      count: (json['count'] as num?)?.toInt() ?? parsed.length,
+      results: parsed,
+    );
   }
 }
